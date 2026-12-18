@@ -1,0 +1,245 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# SPDX-License-Identifier: Apache-2.0
+
+# See .github/RELEASING.md for runner setup and publication policy.
+name: Build and release wheels
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish-to-pypi:
+        description: Promote an existing GitHub Release to PyPI (select its version tag; no rebuild)
+        type: boolean
+        default: false
+      mac-hardware-label:
+        description: Optional extra Mac runner label (e.g. M2; defaults to MUSE_INFERENCE_MAC_HARDWARE_LABEL)
+        type: string
+        required: false
+      cuda-hardware-label:
+        description: Optional extra Linux CUDA runner label (e.g. A100; defaults to MUSE_INFERENCE_CUDA_HARDWARE_LABEL)
+        type: string
+        required: false
+      rocm-hardware-label:
+        description: Optional extra Linux ROCm runner label (e.g. MI300X; defaults to MUSE_INFERENCE_ROCM_HARDWARE_LABEL)
+        type: string
+        required: false
+      metal-model-path:
+        description: Absolute local Metal .pte or export directory (or configure MUSE_INFERENCE_METAL_MODEL_PATH)
+        type: string
+        required: false
+      cuda-model-path:
+        description: Absolute local CUDA .pte or export directory (or configure MUSE_INFERENCE_CUDA_MODEL_PATH)
+        type: string
+        required: false
+      rocm-model-path:
+        description: Absolute local ROCm .ptn or export directory (or configure MUSE_INFERENCE_ROCM_MODEL_PATH)
+        type: string
+        required: false
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wheel-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    # Coordination stays on the Mac for now; no GitHub-hosted runner is required.
+    # Keep the base labels even when an optional hardware selector is supplied.
+    runs-on: &mac-runner >-
+      ${{ fromJSON((inputs.mac-hardware-label || vars.MUSE_INFERENCE_MAC_HARDWARE_LABEL)
+          && format('["self-hosted","darwin-arm64",{0}]', toJSON(inputs.mac-hardware-label || vars.MUSE_INFERENCE_MAC_HARDWARE_LABEL))
+          || '["self-hosted","darwin-arm64"]') }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      platforms: ${{ steps.plan.outputs.platforms }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        # Coordination needs the parent gitlink, not a checkout of ExecuTorch.
+        env: &parent-checkout
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: submodule.recurse
+          GIT_CONFIG_VALUE_0: 'false'
+      - uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+        with:
+          version: "0.13.0"
+          python-version: "3.11"
+          activate-environment: true
+          enable-cache: false
+      - name: Check publication approval policy
+        if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.publish-to-pypi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ENVIRONMENT: ${{ inputs.publish-to-pypi && 'pypi' || 'github-release' }}
+        run: |
+          if [[ "$GITHUB_REF" != refs/tags/v* ]]; then
+            echo '::error::Select the published version tag for PyPI promotion; branches cannot publish.'
+            exit 1
+          fi
+          if [[ "$RELEASE_ENVIRONMENT" == github-release ]] &&
+            visibility=$(gh api "repos/$GITHUB_REPOSITORY" --jq .visibility) && [[ "$visibility" == private ]]; then
+            echo 'Private GitHub Release: no required-reviewer rule needed.'
+            exit 0
+          fi
+          if ! protected=$(gh api "repos/$GITHUB_REPOSITORY/environments/$RELEASE_ENVIRONMENT" \
+            --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length > 0') ||
+            [[ "$protected" != true ]]; then
+            echo "::error::Configure at least one required reviewer for the $RELEASE_ENVIRONMENT environment."
+            exit 1
+          fi
+      - name: Require every smoke model path for builds
+        if: ${{ !inputs.publish-to-pypi }}
+        env:
+          METAL_MODEL: ${{ inputs.metal-model-path || vars.MUSE_INFERENCE_METAL_MODEL_PATH }}
+          CUDA_MODEL: ${{ inputs.cuda-model-path || vars.MUSE_INFERENCE_CUDA_MODEL_PATH }}
+          ROCM_MODEL: ${{ inputs.rocm-model-path || vars.MUSE_INFERENCE_ROCM_MODEL_PATH }}
+        run: |
+          if [[ "$METAL_MODEL" != /* || "$CUDA_MODEL" != /* || "$ROCM_MODEL" != /* ]]; then
+            echo '::error::Metal, CUDA and ROCm smoke models need absolute paths. Supply metal-model-path, cuda-model-path and rocm-model-path, or set MUSE_INFERENCE_METAL_MODEL_PATH, MUSE_INFERENCE_CUDA_MODEL_PATH and MUSE_INFERENCE_ROCM_MODEL_PATH.'
+            exit 1
+          fi
+      - id: plan
+        run: python packaging/release.py plan
+
+  mac:
+    needs: plan
+    if: ${{ !inputs.publish-to-pypi && contains(fromJSON(needs.plan.outputs.platforms), 'darwin-arm64') }}
+    uses: ./.github/workflows/mac_wheel.yml
+    with:
+      hardware-label: ${{ inputs.mac-hardware-label || vars.MUSE_INFERENCE_MAC_HARDWARE_LABEL }}
+      model-path: ${{ inputs.metal-model-path || vars.MUSE_INFERENCE_METAL_MODEL_PATH }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+
+  linux:
+    needs: plan
+    if: ${{ !inputs.publish-to-pypi && contains(fromJSON(needs.plan.outputs.platforms), 'linux-x86_64-cuda-13_2') }}
+    uses: ./.github/workflows/linux_wheel.yml
+    with:
+      hardware-label: ${{ inputs.cuda-hardware-label || vars.MUSE_INFERENCE_CUDA_HARDWARE_LABEL }}
+      model-path: ${{ inputs.cuda-model-path || vars.MUSE_INFERENCE_CUDA_MODEL_PATH }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+
+  rocm:
+    needs: plan
+    if: ${{ !inputs.publish-to-pypi && contains(fromJSON(needs.plan.outputs.platforms), 'linux-x86_64-rocm-10_0') }}
+    uses: ./.github/workflows/rocm_wheel.yml
+    with:
+      hardware-label: ${{ inputs.rocm-hardware-label || vars.MUSE_INFERENCE_ROCM_HARDWARE_LABEL }}
+      model-path: ${{ inputs.rocm-model-path || vars.MUSE_INFERENCE_ROCM_MODEL_PATH }}
+      gpu: ${{ vars.MUSE_INFERENCE_ROCM_GPU }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+
+  collect:
+    # No platform is optional: missing/failed builds or tests block publication.
+    needs: [plan, mac, linux, rocm]
+    if: >-
+      always() && !cancelled() && !inputs.publish-to-pypi && needs.plan.result == 'success' &&
+      (needs.mac.result == 'success' || needs.mac.result == 'skipped') &&
+      (needs.linux.result == 'success' || needs.linux.result == 'skipped') &&
+      (needs.rocm.result == 'success' || needs.rocm.result == 'skipped')
+    runs-on: *mac-runner
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        env: *parent-checkout
+      - uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+        with:
+          version: "0.13.0"
+          python-version: "3.11"
+          activate-environment: true
+          enable-cache: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: muse-inference-*
+          path: artifacts
+          merge-multiple: false
+      - name: Verify the complete release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python packaging/release.py collect artifacts release --attest
+          cat release/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-candidate
+          path: release/
+          if-no-files-found: error
+
+  github-release:
+    needs: collect
+    if: >-
+      !cancelled() && needs.collect.result == 'success' &&
+      github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: *mac-runner
+    timeout-minutes: 30
+    environment: github-release
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        env: *parent-checkout
+      - uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+        with:
+          version: "0.13.0"
+          python-version: "3.11"
+          activate-environment: true
+          enable-cache: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-candidate
+          path: release
+      - name: Publish tested wheels to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          uv pip install packaging==25.0
+          python packaging/release.py github release
+
+  # A separate, explicit dispatch on an already-released version tag. Never rebuild.
+  promote-pypi:
+    needs: plan
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.publish-to-pypi &&
+      startsWith(github.ref, 'refs/tags/v')
+    runs-on: *mac-runner
+    timeout-minutes: 30
+    environment: pypi
+    permissions:
+      contents: read
+      attestations: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        env: *parent-checkout
+      - uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+        with:
+          version: "0.13.0"
+          python-version: "3.11"
+          activate-environment: true
+          enable-cache: false
+      - name: Promote the verified GitHub Release to PyPI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH_TO_PYPI: ${{ toJSON(inputs.publish-to-pypi) }}
+        run: |
+          uv pip install pypi-attestations==0.0.31
+          python packaging/promote_pypi.py

@@ -1,0 +1,29 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Build Linux CUDA wheel
+on:
+  workflow_dispatch:
+    inputs:
+      cuda-hardware-label:
+        description: Optional extra GPU label (e.g. A100; defaults to MUSE_INFERENCE_CUDA_HARDWARE_LABEL)
+        type: string
+        required: false
+      model-path:
+        description: Absolute CUDA export directory on the Linux runner host
+        type: string
+        required: true
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+concurrency:
+  group: wheel-linux-cuda-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  linux:
+    uses: ./.github/workflows/linux_wheel.yml
+    with:
+      coordinated: false
+      hardware-label: ${{ inputs.cuda-hardware-label || vars.MUSE_INFERENCE_CUDA_HARDWARE_LABEL }}
+      model-path: ${{ inputs.model-path }}

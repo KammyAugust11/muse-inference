@@ -1,0 +1,5 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# SPDX-License-Identifier: Apache-2.0
+
+self-hosted-runner:
+  labels: [darwin-arm64, linux-x86_64-cuda-13_2, linux-x86_64-rocm-10_0]
