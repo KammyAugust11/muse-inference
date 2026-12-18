@@ -347,6 +347,12 @@ For a tagged release, configure **all three** repository Actions variables:
 `MUSE_INFERENCE_ROCM_MODEL_PATH` (a `.ptn` on the ROCm runner). A branch
 rehearsal can supply any path via its dispatch input instead. An absolute path is
 mandatory for each platform; the runner checks the export before compiling.
+The live smoke serves a local path with the package's default profile, Glimmer
+1.5. For a smoke model from another release, set that platform's
+`MUSE_INFERENCE_METAL_TOKENIZER`, `MUSE_INFERENCE_CUDA_TOKENIZER` or
+`MUSE_INFERENCE_ROCM_TOKENIZER` to its bundled tokenizer profile, e.g.
+`tokenizers/glimmer_1_0` for a Glimmer 1.0 export. The matching
+`*_SMOKE_BUDGET_SCALE` variable multiplies the smoke's per-turn token budgets.
 PyPI-only promotion does not build or smoke-test, so it needs none of the paths.
 The separate CUDA image regression still tests the catalog's `pull` and `serve`
 semantics; it never supplies a missing path for the generic wheel smoke.

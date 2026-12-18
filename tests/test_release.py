@@ -339,16 +339,17 @@ def test_workflow_requires_all_tests_before_publish():
         assert ("--native-device gpu" in smoke["run"]) is (backend == "rocm")
         upload = next(s for s in reusable["jobs"]["test"]["steps"] if "upload-artifact" in s.get("uses", "") and "test-results" in s["with"]["name"])
         if backend == "rocm":
-            # A tokenizer profile only when the repository variable names one, via env, never inline.
-            assert smoke["env"]["MUSE_INFERENCE_SMOKE_TOKENIZER"] == "${{ vars.MUSE_INFERENCE_ROCM_TOKENIZER }}"
-            assert '${MUSE_INFERENCE_SMOKE_TOKENIZER:+--tokenizer "$MUSE_INFERENCE_SMOKE_TOKENIZER"}' in smoke["run"]
-            assert smoke["env"]["MUSE_INFERENCE_SMOKE_BUDGET_SCALE"] == "${{ vars.MUSE_INFERENCE_ROCM_SMOKE_BUDGET_SCALE }}"
-            assert '${MUSE_INFERENCE_SMOKE_BUDGET_SCALE:+--token-budget-scale "$MUSE_INFERENCE_SMOKE_BUDGET_SCALE"}' in smoke["run"]
-            assert "${{" not in smoke["run"]
             assert upload["with"]["retention-days"] == "7"
         else:
-            assert "--tokenizer" not in smoke["run"] and "retention-days" not in upload["with"]
-            assert "--token-budget-scale" not in smoke["run"]
+            assert "retention-days" not in upload["with"]
+        # A tokenizer profile and budget scale only when the runner's repository variables name them,
+        # via env, never inline: each runner's smoke model may be a different Glimmer release.
+        prefix = "MUSE_INFERENCE_" + backend.upper()
+        assert smoke["env"]["MUSE_INFERENCE_SMOKE_TOKENIZER"] == "${{ vars." + prefix + "_TOKENIZER }}"
+        assert '${MUSE_INFERENCE_SMOKE_TOKENIZER:+--tokenizer "$MUSE_INFERENCE_SMOKE_TOKENIZER"}' in smoke["run"]
+        assert smoke["env"]["MUSE_INFERENCE_SMOKE_BUDGET_SCALE"] == "${{ vars." + prefix + "_SMOKE_BUDGET_SCALE }}"
+        assert '${MUSE_INFERENCE_SMOKE_BUDGET_SCALE:+--token-budget-scale "$MUSE_INFERENCE_SMOKE_BUDGET_SCALE"}' in smoke["run"]
+        assert "${{" not in smoke["run"]
     mac = yaml.load((ROOT / ".github/workflows/mac_wheel.yml").read_text(), Loader=yaml.BaseLoader)
     assert mac["jobs"]["test"]["needs"] == "build"
     assert mac["jobs"]["test"]["strategy"]["matrix"]["python"] == ["3.11", "3.13"]
