@@ -164,7 +164,7 @@ variable `MUSE_INFERENCE_HOST_COMPILER` to `rocm-clang`. It is repository-wide:
 every ROCm runner then builds the wheel's host code with ROCm's clang, the same
 compiler for every release wheel. Unset, the build uses the system compiler.
 Set `MUSE_INFERENCE_ROCM_MODEL_PATH` to a `.ptn`. When that model needs them, set
-`MUSE_INFERENCE_ROCM_TOKENIZER` to its bundled tokenizer profile (e.g.
+`MUSE_INFERENCE_MG1_0_ROCM_TOKENIZER` to its bundled tokenizer profile (e.g.
 `tokenizers/glimmer_1_0`) and `MUSE_INFERENCE_ROCM_SMOKE_BUDGET_SCALE` to a
 positive integer that multiplies the smoke's per-turn token budgets (e.g. `4`
 for a model that reasons longer). The ROCm test reports are kept 7 days. The
@@ -348,11 +348,11 @@ For a tagged release, configure **all three** repository Actions variables:
 rehearsal can supply any path via its dispatch input instead. An absolute path is
 mandatory for each platform; the runner checks the export before compiling.
 The live smoke serves a local path with the package's default profile, Glimmer
-1.5. For a smoke model from another release, set that platform's
-`MUSE_INFERENCE_METAL_TOKENIZER`, `MUSE_INFERENCE_CUDA_TOKENIZER` or
-`MUSE_INFERENCE_ROCM_TOKENIZER` to its bundled tokenizer profile, e.g.
-`tokenizers/glimmer_1_0` for a Glimmer 1.0 export. The matching
-`*_SMOKE_BUDGET_SCALE` variable multiplies the smoke's per-turn token budgets.
+1.5. For a Glimmer 1.0 smoke model, set that platform's
+`MUSE_INFERENCE_MG1_0_METAL_TOKENIZER`, `MUSE_INFERENCE_MG1_0_CUDA_TOKENIZER` or
+`MUSE_INFERENCE_MG1_0_ROCM_TOKENIZER` to `tokenizers/glimmer_1_0`; unset it once
+the runner's model moves to Glimmer 1.5. The matching `*_SMOKE_BUDGET_SCALE`
+variable multiplies the smoke's per-turn token budgets.
 PyPI-only promotion does not build or smoke-test, so it needs none of the paths.
 The separate CUDA image regression still tests the catalog's `pull` and `serve`
 semantics; it never supplies a missing path for the generic wheel smoke.

@@ -345,7 +345,7 @@ def test_workflow_requires_all_tests_before_publish():
         # A tokenizer profile and budget scale only when the runner's repository variables name them,
         # via env, never inline: each runner's smoke model may be a different Glimmer release.
         prefix = "MUSE_INFERENCE_" + backend.upper()
-        assert smoke["env"]["MUSE_INFERENCE_SMOKE_TOKENIZER"] == "${{ vars." + prefix + "_TOKENIZER }}"
+        assert smoke["env"]["MUSE_INFERENCE_SMOKE_TOKENIZER"] == "${{ vars.MUSE_INFERENCE_MG1_0_" + backend.upper() + "_TOKENIZER }}"
         assert '${MUSE_INFERENCE_SMOKE_TOKENIZER:+--tokenizer "$MUSE_INFERENCE_SMOKE_TOKENIZER"}' in smoke["run"]
         assert smoke["env"]["MUSE_INFERENCE_SMOKE_BUDGET_SCALE"] == "${{ vars." + prefix + "_SMOKE_BUDGET_SCALE }}"
         assert '${MUSE_INFERENCE_SMOKE_BUDGET_SCALE:+--token-budget-scale "$MUSE_INFERENCE_SMOKE_BUDGET_SCALE"}' in smoke["run"]

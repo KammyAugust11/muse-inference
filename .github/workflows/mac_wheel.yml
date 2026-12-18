@@ -108,7 +108,7 @@ jobs:
         if: matrix.python == '3.13'
         env:
           MUSE_INFERENCE_MODEL_PATH: ${{ inputs.model-path }}
-          MUSE_INFERENCE_SMOKE_TOKENIZER: ${{ vars.MUSE_INFERENCE_METAL_TOKENIZER }}
+          MUSE_INFERENCE_SMOKE_TOKENIZER: ${{ vars.MUSE_INFERENCE_MG1_0_METAL_TOKENIZER }}
           MUSE_INFERENCE_SMOKE_BUDGET_SCALE: ${{ vars.MUSE_INFERENCE_METAL_SMOKE_BUDGET_SCALE }}
         # The tokenizer profile and token budget scale are passed only when their repository variables are set.
         run: >-

@@ -121,7 +121,7 @@ jobs:
           ${MUSE_INFERENCE_SMOKE_BUDGET_SCALE:+--token-budget-scale "$MUSE_INFERENCE_SMOKE_BUDGET_SCALE"}
         env:
           MUSE_INFERENCE_MODEL_PATH: ${{ inputs.model-path }}
-          MUSE_INFERENCE_SMOKE_TOKENIZER: ${{ vars.MUSE_INFERENCE_CUDA_TOKENIZER }}
+          MUSE_INFERENCE_SMOKE_TOKENIZER: ${{ vars.MUSE_INFERENCE_MG1_0_CUDA_TOKENIZER }}
           MUSE_INFERENCE_SMOKE_BUDGET_SCALE: ${{ vars.MUSE_INFERENCE_CUDA_SMOKE_BUDGET_SCALE }}
       - name: Pull and serve the default CUDA image model with the installed wheel
         if: matrix.python == '3.13'
