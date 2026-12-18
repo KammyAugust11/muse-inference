@@ -50,7 +50,7 @@ uv pip install ./muse_inference-*.whl
 **Run the inference engine**
 
 ```sh
-muse-inference pull glimmer
+muse-inference pull glimmer_1_5
 muse-inference serve
 ```
 
