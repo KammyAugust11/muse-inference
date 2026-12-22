@@ -134,7 +134,7 @@ def test_every_fix_applies_to_the_pinned_executorch_source():
         if not path.is_file():
             continue
         applied = set()
-        original = path.read_text()
+        original = path.read_text(encoding="utf-8")
         fixed = beta.apply(destination, Path(relative), original, applied)
         assert applied == {fix for fix, _, _ in replacements}
         assert fixed != original
