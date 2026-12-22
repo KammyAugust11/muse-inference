@@ -383,6 +383,18 @@ CUDA_HELION_KERNELS_ENV = "ET_CUDA_ENABLE_HELION_ATTENTION"
 
 def worker_environment(settings: Settings) -> dict[str, str] | None:
     """Set kernel options for this worker without changing the server environment."""
+    if platform.system() == "Windows":
+        # The model's CUDA code is a DLL the worker loads while it runs. Windows finds the DLLs
+        # that one needs through PATH: the worker's own directory first, then the CUDA toolkit's.
+        directories = [str(native_dir())]
+        toolkit = os.environ.get("CUDA_HOME") or os.environ.get("CUDA_PATH")
+        if toolkit:
+            directories += [str(Path(toolkit) / "bin" / "x64"), str(Path(toolkit) / "bin")]
+        return {
+            **os.environ,
+            "PATH": os.pathsep.join([*directories, os.environ.get("PATH", "")]),
+            CUDA_HELION_KERNELS_ENV: "1" if settings.helion_kernels else "0",
+        }
     if platform.system() in ("Linux", "Windows"):
         return {**os.environ, CUDA_HELION_KERNELS_ENV: "1" if settings.helion_kernels else "0"}
     if platform.system() != "Darwin":

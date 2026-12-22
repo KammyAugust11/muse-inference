@@ -217,6 +217,17 @@ def copy_sources(source: Path, destination: Path, *, editable: bool = False) -> 
         if ".git" in relative.parts or "__pycache__" in relative.parts:
             continue
         target = destination / relative
+        if path.is_symlink() and platform.system() == "Windows":
+            # A Windows link records whether it names a directory, and creating one needs Developer
+            # Mode or administrator rights. The build reads no source through a link, so a copy of
+            # a linked file is enough without them.
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                target.symlink_to(os.readlink(path), target_is_directory=path.is_dir())
+            except OSError:
+                if path.is_file():
+                    shutil.copy2(path, target)
+            continue
         if path.is_symlink():
             target.parent.mkdir(parents=True, exist_ok=True)
             target.symlink_to(os.readlink(path))

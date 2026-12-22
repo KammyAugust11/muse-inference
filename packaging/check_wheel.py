@@ -24,6 +24,7 @@ LINUX_TAGS = {
     "py3-none-manylinux_2_28_x86_64",
     "py3-none-manylinux_2_34_x86_64",
 }
+WINDOWS_TAG = "py3-none-win_amd64"
 
 
 def parse_name(name: str, version: str) -> tuple[str | None, str]:
@@ -193,12 +194,87 @@ def check_notices(notices: str, provenance: dict) -> None:
         raise ValueError(f"ROCm wheel notices have empty license texts: {', '.join(empty)}")
 
 
+def check_windows_wheel(wheel: Path, version: str) -> None:
+    """A Windows wheel carries the CUDA worker and every DLL it loads that Windows does not provide."""
+    windows = runpy.run_path(str(ROOT / "packaging/windows.py"))
+    if wheel.name != f"muse_inference-{version}-{WINDOWS_TAG}.whl":
+        raise ValueError(f"Expected muse-inference {version} ({WINDOWS_TAG}), got {wheel.name}")
+    with zipfile.ZipFile(wheel) as archive, tempfile.TemporaryDirectory() as directory:
+        if any(
+            re.match(r"^(?:[^/]+\.data/(?:purelib|platlib)/)?muse_glimmer(?:/|\.py$)", name)
+            for name in archive.namelist()
+        ):
+            raise ValueError("Wheel contains the obsolete muse_glimmer Python package")
+        worker_name = next(
+            (name for name in archive.namelist() if name.endswith(f"muse_inference/_native/{windows['WORKER']}")),
+            None,
+        )
+        if worker_name is None:
+            raise ValueError(f"Wheel has no {windows['WORKER']}")
+        package = worker_name.rsplit("/_native/", 1)[0]
+        for name in (
+            f"_native/{windows['WORKER']}",
+            "_native/THIRD_PARTY_NOTICES",
+            "_vendor/LICENSE",
+            "_vendor/glimmer/serve_batching.py",
+            "_vendor/llm_server/server.py",
+            "windows_logs.py",
+            "default_config.toml",
+            "models.yaml",
+            *(
+                f"tokenizers/{model}/{asset}"
+                for model in ("glimmer_1_0", "glimmer_1_5")
+                for asset in ("tokenizer.json", "tokenizer_config.json", "chat_template.jinja")
+            ),
+        ):
+            if not archive.getinfo(f"{package}/{name}").file_size:
+                raise ValueError(f"Empty wheel resource: {name}")
+        provenance = json.loads(archive.read(f"{package}/_vendor/provenance.json"))
+        if (
+            not re.fullmatch(r"[0-9a-f]{40}", provenance["revision"])
+            or "local_changes" in provenance
+        ):
+            raise ValueError("Release wheels require a clean, pinned ExecuTorch revision")
+        if provenance.get("backend") != "cuda" or provenance.get("cuda_version") != "13.2":
+            raise ValueError("A Windows wheel must record the CUDA 13.2 backend")
+        if b"muse_inference.windows_logs" not in archive.read(f"{package}/_vendor/glimmer/serve_batching.py"):
+            raise ValueError("The packaged server does not use the Windows worker log capture")
+        native = Path(directory) / "native"
+        native.mkdir()
+        for name in archive.namelist():
+            if name.startswith(f"{package}/_native/") and not name.endswith("/"):
+                (native / name.rsplit("/", 1)[1]).write_bytes(archive.read(name))
+        binaries = [native / windows["WORKER"], *sorted(native.glob("*.dll"))]
+        bundled = {binary.name.lower() for binary in binaries}
+        for binary in binaries:
+            if windows["pe_machine"](binary) != windows["AMD64"]:
+                raise ValueError(f"Packaged {binary.name} is not an x86-64 binary")
+            for name in windows["pe_imports"](binary):
+                if name.lower() not in bundled and not windows["provided_by_system"](name):
+                    raise ValueError(f"Wheel depends on an unbundled library: {name} (needed by {binary.name})")
+        notices = (native / "THIRD_PARTY_NOTICES").read_text()
+        if any(name.startswith(windows["CUDA_RUNTIME_PREFIXES"]) for name in bundled):
+            if "--- CUDA Toolkit EULA ---" not in notices:
+                raise ValueError("A wheel that carries CUDA runtime libraries must carry the CUDA Toolkit EULA")
+        metadata = next(name for name in archive.namelist() if name.endswith(".dist-info/WHEEL"))
+        if f"Tag: {WINDOWS_TAG}" not in archive.read(metadata).decode():
+            raise ValueError("Wheel metadata and filename tags disagree")
+        metadata = metadata.removesuffix("WHEEL") + "METADATA"
+        distribution = Parser().parsestr(archive.read(metadata).decode())
+        if distribution["Name"] != "muse-inference" or distribution["Version"] != version:
+            raise ValueError("Wheel metadata and release version disagree")
+    print(f"Verified {wheel.name}: native payload and bundled dependencies.")
+
+
 def check_wheel(wheel: Path) -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())
     minimum = project["tool"]["muse-inference"]["macos-deployment-target"]
     version = project["project"]["version"]
     target = tuple(map(int, minimum.split(".")))
     local, candidate_tag = parse_name(wheel.name, version)
+    if candidate_tag == WINDOWS_TAG:
+        check_windows_wheel(wheel, version)
+        return
     linux = candidate_tag in LINUX_TAGS
     tag = candidate_tag if linux else f"py3-none-macosx_{target[0]}_0_arm64"
     # Only Linux GPU backends ship local-version wheels, and only on GitHub Releases.

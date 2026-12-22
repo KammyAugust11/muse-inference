@@ -294,6 +294,12 @@ def main(*, editable: bool = False) -> None:
     windows = target[0] == "Windows"
     if windows and backend != "cuda":
         raise RuntimeError(f"MUSE_INFERENCE_NATIVE_BACKEND must be cuda on Windows, not {backend!r}")
+    if windows and not sys.flags.utf8_mode:
+        # The packaging scripts read and write UTF-8 sources with Python's default encoding.
+        raise RuntimeError(
+            "Building on Windows requires Python's UTF-8 mode. Set PYTHONUTF8=1 and build again, "
+            "or run packaging\\build_windows.bat, which sets it."
+        )
     if target[0] == "Linux" and backend not in {"cuda", "rocm"}:
         raise RuntimeError(f"MUSE_INFERENCE_NATIVE_BACKEND must be cuda or rocm, not {backend!r}")
     if target[0] == "Linux" and backend == "rocm" and os.environ.get("MUSE_INFERENCE_NATIVE_PAYLOAD"):
@@ -429,6 +435,12 @@ def main(*, editable: bool = False) -> None:
                 "-DCMAKE_BUILD_RPATH_USE_ORIGIN=ON",
                 "-DCMAKE_INSTALL_RPATH=$ORIGIN",
             ]
+            if windows:
+                # ExecuTorch's Windows CUDA build compiles as C++20 and, with a Visual Studio
+                # generator (CMake's default there), names the CUDA toolkit as a toolset option.
+                backend_options.append("-DCMAKE_CXX_STANDARD=20")
+                if os.environ.get("CMAKE_GENERATOR", "Visual Studio").startswith("Visual Studio"):
+                    backend_options.extend(["-A", "x64", "-T", f"cuda={toolkit}"])
             ffmpeg = runpy.run_path(str(ROOT / "packaging/ffmpeg.py"))
             # The Windows build does not bundle FFmpeg.
             if not windows and ffmpeg["supports_mp4"](snapshot):
@@ -464,8 +476,12 @@ def main(*, editable: bool = False) -> None:
                 "-DEXECUTORCH_BUILD_PYBIND=OFF",
                 "-DEXECUTORCH_BUILD_EXECUTOR_RUNNER=OFF",
                 "-DEXECUTORCH_BUILD_EXTENSION_ASR_RUNNER=OFF",
-                "-DEXECUTORCH_BUILD_KERNELS_LLM=ON",
-                "-DEXECUTORCH_BUILD_KERNELS_QUANTIZED=ON",
+                # MSVC cannot compile these kernels; ExecuTorch's preset leaves them off there.
+                *(
+                    []
+                    if windows
+                    else ["-DEXECUTORCH_BUILD_KERNELS_LLM=ON", "-DEXECUTORCH_BUILD_KERNELS_QUANTIZED=ON"]
+                ),
                 "-DEXECUTORCH_ENABLE_LOGGING=ON",
                 "-DET_MLX_ENABLE_OP_LOGGING=OFF",
                 "-DET_MIN_LOG_LEVEL=Error",
@@ -490,10 +506,6 @@ def main(*, editable: bool = False) -> None:
             snapshot,
         )
         worker = build / "examples/models/muse-glimmer-batching"
-        if windows:
-            raise RuntimeError(
-                f"The Windows worker was built in {worker}, but packaging it into the wheel is not implemented yet."
-            )
         if rocm:
             metadata = acquisition["source_metadata"]()
             metadata.update(rocm_version=toolchain["version"], gpu_targets=toolchain["targets"], ggml_backend_dl=True)

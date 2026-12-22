@@ -57,6 +57,14 @@ def _inject_serving_factories(source: str) -> str:
     return source
 
 
+def _use_windows_worker_logs(source: str) -> str:
+    """Windows' event loop cannot read the os.pipe() ExecuTorch's log capture opens; relay through a thread."""
+    old = "from muse_inference._vendor.llm_server.hud.worker_logs import capture_worker_logs\n"
+    if source.count(old) != 1:
+        raise ValueError("ExecuTorch serve_batching.py changed; review the Windows worker log capture")
+    return source.replace(old, "from muse_inference.windows_logs import capture_worker_logs\n")
+
+
 def license_files(directory: Path) -> list[Path]:
     """A dependency's license and notice files, whatever their exact names."""
     if not directory.is_dir():
@@ -135,6 +143,7 @@ def _stage(
     linux = platform.system() == "Linux"
     rocm = linux and os.environ.get("MUSE_INFERENCE_NATIVE_BACKEND") == "rocm"
     cuda = linux and not rocm
+    windows = platform.system() == "Windows"
     if rocm:
         metadata = rocm_provenance(worker_dir)
         revision = metadata["revision"]
@@ -162,11 +171,17 @@ def _stage(
         if ffmpeg_prefix is not None:
             ffmpeg = runpy.run_path(str(ROOT / "packaging/ffmpeg.py"))
             metadata["ffmpeg_version"] = ffmpeg["VERSION"]
-    artifacts = [worker] if linux else [worker, worker_dir / "mlx.metallib"]
+    if windows:
+        bundler = runpy.run_path(str(ROOT / "packaging/windows.py"))
+        worker = bundler["find_worker"](worker_dir)
+        metadata["backend"] = "cuda"
+        metadata["cuda_version"] = "13.2"
+        metadata["cuda_architectures"] = os.environ.get("TORCH_CUDA_ARCH_LIST", "native")
+    artifacts = [worker] if linux or windows else [worker, worker_dir / "mlx.metallib"]
     for path in artifacts:
         if not path.is_file():
             raise ValueError(f"Missing native artifact: {path}")
-    if not linux:
+    if not (linux or windows):
         architecture = subprocess.check_output(["lipo", "-archs", str(worker)], text=True).strip()
         if architecture != "arm64":
             raise ValueError(f"Expected an arm64 worker, found {architecture}")
@@ -197,6 +212,8 @@ def _stage(
                 text = text.replace(old, new)
             if destination == "glimmer" and relative == Path("serve_batching.py"):
                 text = _inject_serving_factories(text)
+                if windows:
+                    text = _use_windows_worker_logs(text)
             if path.suffix == ".py":
                 tree = ast.parse(text)
                 for node in ast.walk(tree):
@@ -226,12 +243,15 @@ def _stage(
     elif cuda:
         bundler = runpy.run_path(str(ROOT / "packaging/linux.py"))
         bundler["bundle"](worker, native)
+    elif windows:
+        toolkit = Path(shutil.which("nvcc")).resolve().parents[1]
+        redistributed = bundler["bundle"](worker, native, build=worker_dir.parents[2], toolkit=toolkit)
     else:
         for path in artifacts:
             shutil.copy2(path, native / path.name)
     notices = []
     license_roots = [
-        *(acquisition["required_submodules"]() if linux else acquisition["MLX_SUBMODULES"]),
+        *(acquisition["required_submodules"]() if linux or windows else acquisition["MLX_SUBMODULES"]),
         "extension/llm/tokenizers/third-party/abseil-cpp",
         "extension/llm/tokenizers/third-party/sentencepiece",
         "extension/llm/tokenizers/third-party/re2",
@@ -247,7 +267,7 @@ def _stage(
         build = worker_dir.parents[2]
         stb = stb_directory(build)
         fmt = build / "executorch/backends/mlx/mlx/_deps/fmt-src"
-        fetched = [stb] if linux else [stb, fmt]
+        fetched = [stb] if linux or windows else [stb, fmt]
     for directory in [*(source / relative for relative in license_roots), *fetched]:
         relative = (
             str(directory.relative_to(source))
@@ -272,5 +292,11 @@ def _stage(
         if ffmpeg_prefix is not None:
             shutil.copy2(ffmpeg_prefix / ffmpeg["ARCHIVE"], native)
             notices.extend(ffmpeg["notices"](ffmpeg_prefix))
+    if windows and redistributed:
+        # The CUDA runtime DLLs copied from the toolkit are redistributed under its EULA.
+        eula = bundler["cuda_eula"](toolkit)
+        if eula is None:
+            raise ValueError(f"Missing CUDA redistribution license under {toolkit}")
+        notices.append(f"--- CUDA Toolkit EULA ---\n\n{eula.read_text()}\n")
     (native / "THIRD_PARTY_NOTICES").write_text("\n".join(notices))
     return revision

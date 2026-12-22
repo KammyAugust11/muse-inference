@@ -283,6 +283,12 @@ def main(argv: list[str] | None = None) -> int:
             print("Run muse-inference serve to start serving.")
             return 0
 
+        if platform.system() == "Windows" and (script is not None or target):
+            # The client launchers rely on POSIX process groups and descriptor passing.
+            raise ValueError(
+                "Starting a client or a script from serve is not available on Windows yet. "
+                "Run muse-inference serve, then start the client separately."
+            )
         from .runtime import check_platform, resolve_model, serve
 
         values = config_overrides(args.config) if args.config else {}
