@@ -331,7 +331,7 @@ def main(argv: list[str] | None = None) -> int:
 
             raise ValueError(missing_model_hint())
         model = resolve_model(model)
-        if model.suffix == ".pte" and platform.system() == "Linux" and "helion_attention" in values:
+        if model.suffix == ".pte" and platform.system() in ("Linux", "Windows") and "helion_attention" in values:
             raise ValueError(
                 "helion_attention is Mac-only. On CUDA use [backends.cuda] helion_kernels "
                 "or serve --helion-kernels / --no-helion-kernels."

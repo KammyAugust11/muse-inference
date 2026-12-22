@@ -19,7 +19,7 @@ from .catalog import DFLASH_DRAFTS, is_model
 from .config import Settings
 from .glimmer import server_options as server_options
 from .glimmer import supports_images as supports_images
-from .resources import native_dir, served_model_suffix
+from .resources import native_dir, served_model_suffix, worker_name
 
 MINIMUM_MACOS = (26, 2)
 
@@ -154,7 +154,7 @@ def serve(
                         raise
             if not listeners:
                 raise OSError(f"No supported listening addresses for {settings.host!r}")
-        if not (native_dir() / settings.worker).is_file():
+        if not (native_dir() / worker_name(settings.worker)).is_file():
             raise ValueError("Native runtime missing. Reinstall muse-inference.")
         import uvicorn
 

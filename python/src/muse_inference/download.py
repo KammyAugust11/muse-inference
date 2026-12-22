@@ -74,7 +74,8 @@ def cuda_sm() -> int | None:
     import ctypes
 
     try:
-        driver = ctypes.CDLL("libcuda.so.1")
+        # The NVIDIA driver installs the same CUDA driver API as nvcuda.dll on Windows.
+        driver = ctypes.CDLL("nvcuda.dll" if platform.system() == "Windows" else "libcuda.so.1")
         device = ctypes.c_int()
         if driver.cuInit(0) or driver.cuDeviceGet(ctypes.byref(device), 0):
             return None
@@ -91,7 +92,7 @@ def cuda_sm() -> int | None:
 
 def _cuda_variants(model: ModelVersion, target: str, engines: set[str]) -> dict[str, ModelSource]:
     """CUDA exports with device-specific selection or compatibility rules."""
-    if target != "linux-x86_64" or "pte" not in engines:
+    if target not in ("linux-x86_64", "windows-amd64") or "pte" not in engines:
         return {}
     return {
         name: source

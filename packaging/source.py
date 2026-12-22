@@ -51,7 +51,7 @@ def required_submodules(*, all_backends: bool = False) -> list[str]:
     if all_backends:
         # A source archive builds every backend, the ROCm build's native engine included.
         return [*MLX_SUBMODULES, *NATIVE_SUBMODULES]
-    if platform.system() != "Linux":
+    if platform.system() not in ("Linux", "Windows"):
         return MLX_SUBMODULES
     if os.environ.get("MUSE_INFERENCE_NATIVE_BACKEND") == "rocm":
         return [*CUDA_SUBMODULES, *NATIVE_SUBMODULES]

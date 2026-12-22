@@ -21,7 +21,13 @@ from typing import NamedTuple
 from ._pte import has_vision_encoder
 from .catalog import DFLASH_DRAFTS
 from .config import Settings
-from .resources import installed_backend, installed_rocm_version, native_dir, resource_path
+from .resources import (
+    installed_backend,
+    installed_rocm_version,
+    native_dir,
+    resource_path,
+    worker_name,
+)
 
 
 def supports_images(model: Path) -> bool:
@@ -301,10 +307,10 @@ def server_options(model: Path, settings: Settings) -> list[str]:
     native = model.suffix == ".ptn"
     if not native and installed_backend() == "rocm":
         raise ValueError(f"This ROCm build serves .ptn models only; {model.name} is an export for the CUDA or Metal build.")
-    backend = "native" if native else "cuda" if platform.system() == "Linux" else "mlx"
+    backend = "native" if native else "cuda" if platform.system() in ("Linux", "Windows") else "mlx"
     options = [
         "--worker-bin",
-        str(native_dir() / settings.worker),
+        str(native_dir() / worker_name(settings.worker)),
         "--model-path",
         str(model),
         "--tokenizer-path",
@@ -350,7 +356,7 @@ def server_options(model: Path, settings: Settings) -> list[str]:
         raise ValueError("--dflash-draft is for .ptn models; a .pte carries its own DFlash program.")
     if settings.native_vision_ptn:
         raise ValueError("--native-vision-ptn is for .ptn models; a .pte carries its own vision encoder.")
-    if platform.system() == "Linux":
+    if platform.system() in ("Linux", "Windows"):
         data = model.with_name("aoti_cuda_blob.ptd")
         if not data.is_file():
             raise ValueError(f"CUDA export data missing: {data}. Keep the .pte and .ptd together.")
@@ -377,7 +383,7 @@ CUDA_HELION_KERNELS_ENV = "ET_CUDA_ENABLE_HELION_ATTENTION"
 
 def worker_environment(settings: Settings) -> dict[str, str] | None:
     """Set kernel options for this worker without changing the server environment."""
-    if platform.system() == "Linux":
+    if platform.system() in ("Linux", "Windows"):
         return {**os.environ, CUDA_HELION_KERNELS_ENV: "1" if settings.helion_kernels else "0"}
     if platform.system() != "Darwin":
         return None

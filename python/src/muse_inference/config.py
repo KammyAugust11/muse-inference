@@ -97,7 +97,7 @@ def _read_config(path: Path) -> dict:
         unknown = section.keys() - Settings.model_fields.keys()
         if unknown:
             raise ValueError(f"Unknown setting in [backends.{name}]: {', '.join(sorted(unknown))}")
-    backend = "cuda" if platform.system() == "Linux" else "metal"
+    backend = "cuda" if platform.system() in ("Linux", "Windows") else "metal"
     values.update(groups.get(backend, {}))
     values.update({NATIVE_SETTINGS[key]: value for key, value in native.items()})
     if values.get("dflash_draft") == "":

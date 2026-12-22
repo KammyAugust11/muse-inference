@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import platform
 from pathlib import Path
 
 
@@ -15,6 +16,11 @@ def resource_path(name: str) -> Path:
 
 def native_dir() -> Path:
     return Path(__file__).with_name("_native")
+
+
+def worker_name(name: str) -> str:
+    """The file name of the packaged worker: Windows executables carry the .exe suffix."""
+    return f"{name}.exe" if platform.system() == "Windows" else name
 
 
 def _provenance() -> dict:

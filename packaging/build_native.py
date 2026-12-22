@@ -36,13 +36,15 @@ def cuda_compiler() -> tuple[Path, str, str]:
     if home and alternate and Path(home).expanduser().resolve() != Path(alternate).expanduser().resolve():
         raise RuntimeError(f"CUDA_HOME={home} conflicts with CUDA_PATH={alternate}")
     setting = os.environ.get("CUDACXX")
-    args = shlex.split(setting) if setting else []
+    # POSIX splitting would eat the backslashes of a Windows path.
+    args = shlex.split(setting, posix=platform.system() != "Windows") if setting else []
     if setting and Path(setting).is_file():
         args = [setting]  # An unquoted executable path can contain spaces.
     if setting and not args:
         raise RuntimeError("CUDACXX must name a CUDA compiler")
     if home:
-        home_nvcc = (Path(home).expanduser() / "bin/nvcc").resolve()
+        nvcc_name = "bin/nvcc.exe" if platform.system() == "Windows" else "bin/nvcc"
+        home_nvcc = (Path(home).expanduser() / nvcc_name).resolve()
         if args:
             explicit = shutil.which(args[0])
             if explicit is None or Path(explicit).resolve() != home_nvcc:
@@ -263,20 +265,42 @@ def helion_cache_kernel_sources(executorch: Path) -> str:
     return ";".join(str(path) for path in sources)
 
 
+def lock_build_cache(lock) -> None:
+    """Hold the build cache lock until the lock file is closed."""
+    if platform.system() == "Windows":
+        import errno
+        import msvcrt
+
+        # msvcrt gives up after about ten seconds; keep waiting as flock does.
+        while True:
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+                return
+            except OSError as error:
+                if error.errno not in (errno.EACCES, errno.EDEADLK):
+                    raise
+    import fcntl
+
+    fcntl.flock(lock, fcntl.LOCK_EX)
+
+
 def main(*, editable: bool = False) -> None:
     target = (platform.system(), platform.machine())
-    if target not in {("Darwin", "arm64"), ("Linux", "x86_64")}:
+    if target not in {("Darwin", "arm64"), ("Linux", "x86_64"), ("Windows", "AMD64")}:
         raise RuntimeError(
             "Source installation supports Apple silicon macOS or Linux x86_64 with CUDA or ROCm."
         )
     backend = os.environ.get("MUSE_INFERENCE_NATIVE_BACKEND", "cuda")
+    windows = target[0] == "Windows"
+    if windows and backend != "cuda":
+        raise RuntimeError(f"MUSE_INFERENCE_NATIVE_BACKEND must be cuda on Windows, not {backend!r}")
     if target[0] == "Linux" and backend not in {"cuda", "rocm"}:
         raise RuntimeError(f"MUSE_INFERENCE_NATIVE_BACKEND must be cuda or rocm, not {backend!r}")
     if target[0] == "Linux" and backend == "rocm" and os.environ.get("MUSE_INFERENCE_NATIVE_PAYLOAD"):
         package_rocm(editable=editable)
         return
     rocm = target[0] == "Linux" and backend == "rocm"
-    cuda = target[0] == "Linux" and not rocm
+    cuda = (target[0] == "Linux" and not rocm) or windows
     linux = cuda or rocm
     toolchain_cache_key = ""
     if rocm:
@@ -295,7 +319,9 @@ def main(*, editable: bool = False) -> None:
         os.environ["PATH"] = str(nvcc.parent) + os.pathsep + os.environ["PATH"]
         toolchain_cache_key = f":{nvcc}:{nvcc_args}:{version}"
     for tool in (
-        ("git", "cmake", "nvcc", "patchelf", "readelf", "ldd", "make")
+        ("git", "cmake", "nvcc")
+        if windows
+        else ("git", "cmake", "nvcc", "patchelf", "readelf", "ldd", "make")
         if cuda
         else ("git", "cmake", "patchelf", "readelf", "ldd", "make")
         if rocm
@@ -337,6 +363,7 @@ def main(*, editable: bool = False) -> None:
             raise RuntimeError(
                 f"ExecuTorch requires torch {expected_torch}; found {torch.__version__}"
             )
+    if cuda and not windows:
         linux = runpy.run_path(str(ROOT / "packaging/linux.py"))
         runtime = os.environ.get("MUSE_INFERENCE_CXX_RUNTIME_DIR")
         if not runtime:
@@ -376,10 +403,8 @@ def main(*, editable: bool = False) -> None:
     if not jobs.isdigit() or int(jobs) < 1:
         raise RuntimeError("CMAKE_BUILD_PARALLEL_LEVEL must be a positive integer")
     # Both pip and editable installs can share the incremental build cache.
-    import fcntl
-
     with (build / ".muse-inference.lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        lock_build_cache(lock)
         # Upstream's normal build adjusts MLX sources. Use a disposable snapshot
         # so the registered submodule stays clean before and after compilation.
         snapshot = build / "sources" / source_id / "executorch"
@@ -405,7 +430,8 @@ def main(*, editable: bool = False) -> None:
                 "-DCMAKE_INSTALL_RPATH=$ORIGIN",
             ]
             ffmpeg = runpy.run_path(str(ROOT / "packaging/ffmpeg.py"))
-            if ffmpeg["supports_mp4"](snapshot):
+            # The Windows build does not bundle FFmpeg.
+            if not windows and ffmpeg["supports_mp4"](snapshot):
                 ffmpeg_prefix = ffmpeg["build_ffmpeg"](build, jobs)
                 backend_options.extend(ffmpeg["cmake_options"](ffmpeg_prefix))
         elif rocm:
@@ -458,10 +484,16 @@ def main(*, editable: bool = False) -> None:
                 "muse_glimmer_batching_worker",
                 "--parallel",
                 jobs,
+                # Visual Studio generators choose the configuration at build time.
+                *(["--config", "Release"] if windows else []),
             ],
             snapshot,
         )
         worker = build / "examples/models/muse-glimmer-batching"
+        if windows:
+            raise RuntimeError(
+                f"The Windows worker was built in {worker}, but packaging it into the wheel is not implemented yet."
+            )
         if rocm:
             metadata = acquisition["source_metadata"]()
             metadata.update(rocm_version=toolchain["version"], gpu_targets=toolchain["targets"], ggml_backend_dl=True)
